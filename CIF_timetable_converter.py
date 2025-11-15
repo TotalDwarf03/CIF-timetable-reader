@@ -7,8 +7,8 @@ to adjust is the path to .cif file folder below and the output folder.
 """
 
 paths = {
-    'cif': r'C:\Users\kominem\Jacobs\STPR2 - TRACC\TRACC_COVID19 Support\Timetables',
-    'output': r'C:\Users\kominem\Jacobs\STPR2 - TRACC\TRACC_COVID19 Support\Timetables\Traveline',
+    'cif': r'../../Downloads/GMPTE_CIF',
+    'output': r'../../Downloads/GMPTE_CIF/processed_timetables',
 }
 
 
@@ -36,10 +36,13 @@ def extract_raw_timetable(f):
 
     approved_prefixes = ['QS', 'QO', 'QI', 'QT']
     raw_timetable = []
-    for row in f:
-        record_identity = row[0:2]
-        if record_identity in approved_prefixes:
-            raw_timetable.append(row)
+    try:
+        for row in f:
+            record_identity = row[0:2]
+            if record_identity in approved_prefixes:
+                raw_timetable.append(row)
+    except Exception as e:
+        print(f"Error processing file {f}: {e}")
     return raw_timetable
 
 
@@ -119,7 +122,10 @@ def get_journey_data(signature):
         value = signature[start:end].strip()
         # Convert arrival and departure times to proper datetime objects.
         if record_identity != 'QS' and 'time' in key:
-            value = datetime.datetime.strptime(value, "%H%M").time()
+            try:
+                value = datetime.datetime.strptime(value, "%H%M").time()
+            except ValueError:
+                value = None
         d[key] = value
     if record_identity == 'QS':
         d['unique_identifier'] = str(d['operator']) + str(d['unique_journey_identifier'])
@@ -176,8 +182,11 @@ def create_journey_timetable(id_list, journey_header, raw_timetable):
 
         timetable.append(destination_header)
     else:
-        origin_header = get_journey_data(raw_timetable[id_list[0]])
-        next_stop_header = get_journey_data(raw_timetable[id_list[1]])
+        try:
+            origin_header = get_journey_data(raw_timetable[id_list[0]])
+            next_stop_header = get_journey_data(raw_timetable[id_list[1]])
+        except IndexError:
+            return timetable
 
         origin_header['next_stop_id'] = next_stop_header['location']
         origin_header['next_stop_arrival_time'] = next_stop_header['published_arrival_time']
@@ -254,7 +263,7 @@ def main():
         os.mkdir(os.path.join(paths['output'], 'duplicates'))
             
     print("CIF Timetable conversion commencing.\nAnalyzing files in: {}".format(path))
-    filepaths = [os.path.join(path, file) for file in os.listdir(path) if file.endswith('.cif')]
+    filepaths = [os.path.join(path, file) for file in os.listdir(path) if file.endswith('.CIF')]
     print(".cif file list:\n", *filepaths, sep="\n")
     for i, file in enumerate(filepaths):
         start = time.time()
@@ -310,12 +319,13 @@ def main():
         # Exclude records with first date of operation exceeding today.
         df['first_date_of_operation'] = pd.to_datetime(df['first_date_of_operation'])
         df = df[df['first_date_of_operation'] < datetime.datetime.now()]
+        df = df[df['last_date_of_operation'] == '20991231']
         # Safeguard against routes listed as 'UNKN'; "unknown".
         df.loc[(df['route_number_(identifier)'] == 'UNKN'),'route_number_(identifier)']=df['unique_identifier']
         # Split timetable by vehicle type and save each vehicle type individually.
         for mode in df['vehicle_type'].unique():
             temp_df = df[df['vehicle_type'] == mode]
-            output_filename = file.split('\\')[-1].split('.')[0] + '_{}_timetable.csv'.format(mode)
+            output_filename = file.split('\\')[-1].split('.')[0] + f'{df["route_number_(identifier)"].values[0]}_{mode}_timetable.csv'
             print('Saving {} timetable:\n{}'.format(mode, os.path.join(paths['output'], output_filename)))
             temp_df.to_csv(os.path.join(paths['output'], output_filename), index=False)
             try:
